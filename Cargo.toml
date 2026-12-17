@@ -1,6 +1,6 @@
 [package]
 name = "locci-kv"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 authors = ["Locci Cloud"]
 description = "A distributed key-value store built on Raft"

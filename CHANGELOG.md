@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-17
+
+### Fixed
+
+- RocksDB's info log no longer grows without bound. It only rotated on
+  restart, and with statistics on it gained a stats dump every 10 minutes;
+  in production `LOG` and `LOG.old.*` reached 213 MiB of a 352 MiB volume
+  holding 18 MiB of data. The store now rolls the log at 10 MiB, keeps 3 old
+  ones (about 40 MiB at most) and dumps statistics hourly. Existing oversized
+  `LOG.old.*` files are only removed after 3 newer rolls; delete them by hand
+  after upgrading.
+
 ## [0.1.0] - 2026-08-27
 
 ### Added

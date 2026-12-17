@@ -4,6 +4,19 @@ Deferred / future work. Completed items graduate to [README.md](./README.md).
 
 ---
 
+## Operations
+
+### Export endpoint
+
+There is no way to dump the whole store in one call. Backups read `GET /keys`
+and then `GET /kv/{key}` for each key, so an export is not one point in time,
+and values that are not UTF-8 cannot be read at all. A `GET /export` that
+streams a RocksDB snapshot iterator (or writes a checkpoint) as JSON lines
+would fix both. Not needed while the store holds a few dozen keys with rare
+writes.
+
+---
+
 ## Performance
 
 ### ~~Prefix-Based Key Listing (`feat/kv-prefix-list`)~~ — DONE
