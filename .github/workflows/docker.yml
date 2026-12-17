@@ -13,6 +13,13 @@ on:
       - master
   workflow_dispatch:
 
+# One build per ref. A new push to a pull request cancels its older build (each
+# multi-arch build takes about an hour); master and tag builds publish images,
+# so they queue instead of being cut off mid-push.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   REGISTRY: docker.io
   # Not ${{ github.repository }}: that resolves to MikeTeddyOmondi/locci-kv,

@@ -103,6 +103,12 @@ impl Server {
     }
 
     /// Raft event loop - processes Raft state machine
+    ///
+    /// The tick only drives raft's timers (heartbeats, elections), so it stays
+    /// at 100 ms and `heartbeat_tick`/`election_tick` keep their meaning. The
+    /// Ready state is processed after every event instead of only on a tick:
+    /// waiting for the next tick cost each write two to three ticks (about
+    /// 180 ms) across the leader and follower round trip.
     async fn raft_event_loop(raft_node: Arc<RaftNode>, network: Arc<NetworkTransport>) {
         info!("Starting Raft event loop");
 
@@ -113,37 +119,40 @@ impl Server {
             tokio::select! {
                 _ = tick_interval.tick() => {
                     tick_count += 1;
-
-                    // Tick the Raft node
                     raft_node.tick();
 
                     // Log every 10 ticks (1 second)
                     if tick_count.is_multiple_of(10) {
                         debug!("Raft tick #{}, {}", tick_count, raft_node.raft_state());
                     }
+                }
 
-                    // Process ready state
-                    match raft_node.handle_ready().await {
-                        Ok(messages) => {
-                            if !messages.is_empty() {
-                                info!("Sending {} Raft messages", messages.len());
-                                if let Err(e) = network.send_messages(messages).await {
-                                    error!("Failed to send Raft messages: {}", e);
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            error!("Error handling Raft ready: {}", e);
+                msgs = network.recv_messages() => {
+                    for msg in msgs {
+                        debug!("Received Raft message: {:?} from node {}", msg.msg_type(), msg.from);
+                        if let Err(e) = raft_node.step(msg) {
+                            error!("Error stepping Raft: {}", e);
                         }
                     }
                 }
 
-                Some(msg) = network.recv_message() => {
-                    // Process incoming Raft message
-                    info!("Received Raft message: {:?} from node {}", msg.msg_type(), msg.from);
-                    if let Err(e) = raft_node.step(msg) {
-                        error!("Error stepping Raft: {}", e);
+                batch = raft_node.next_proposals() => {
+                    raft_node.propose_batch(batch);
+                }
+            }
+
+            // Returns at once when raft has nothing ready.
+            match raft_node.handle_ready().await {
+                Ok(messages) => {
+                    if !messages.is_empty() {
+                        debug!("Sending {} Raft messages", messages.len());
+                        if let Err(e) = network.send_messages(messages).await {
+                            error!("Failed to send Raft messages: {}", e);
+                        }
                     }
+                }
+                Err(e) => {
+                    error!("Error handling Raft ready: {}", e);
                 }
             }
         }

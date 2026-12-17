@@ -59,6 +59,8 @@ impl NetworkTransport {
                 match listener.accept().await {
                     Ok((stream, addr)) => {
                         debug!("Accepted Raft connection from {}", addr);
+                        // Raft messages are small and latency-bound.
+                        let _ = stream.set_nodelay(true);
                         let tx = message_tx.clone();
                         tokio::spawn(async move {
                             if let Err(e) = Self::handle_connection(stream, tx).await {
@@ -188,6 +190,7 @@ impl NetworkTransport {
         let mut stream = TcpStream::connect(addr)
             .await
             .map_err(|e| LocciKVError::Network(format!("Failed to connect to {}: {}", addr, e)))?;
+        let _ = stream.set_nodelay(true);
 
         Self::write_message(&mut stream, data).await?;
 
@@ -223,10 +226,21 @@ impl NetworkTransport {
         Ok(())
     }
 
-    /// Receive a message (blocking - waits for next message)
-    pub async fn recv_message(&self) -> Option<RaftMessage> {
+    /// Wait for a message, then take every other one already queued (up to
+    /// 1024), so the event loop steps them all before one Ready.
+    pub async fn recv_messages(&self) -> Vec<RaftMessage> {
         let mut rx = self.message_rx.lock().await;
-        rx.recv().await
+        let mut batch = Vec::new();
+        if let Some(first) = rx.recv().await {
+            batch.push(first);
+            while batch.len() < 1024 {
+                match rx.try_recv() {
+                    Ok(m) => batch.push(m),
+                    Err(_) => break,
+                }
+            }
+        }
+        batch
     }
 
     /// Add a peer

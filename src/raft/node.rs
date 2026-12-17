@@ -220,6 +220,11 @@ pub struct RaftNode {
     state_machine: Arc<StateMachine>,
     pending_proposals: RwLock<HashMap<u64, PendingProposal>>,
     proposal_index: RwLock<u64>,
+    /// Proposals (context, data) queued for the event loop. raft-rs forbids
+    /// touching the RawNode between ready() and advance(), and handle_ready
+    /// awaits persistence in that window, so only the loop may propose.
+    proposal_tx: tokio::sync::mpsc::UnboundedSender<(Vec<u8>, Vec<u8>)>,
+    proposal_rx: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<(Vec<u8>, Vec<u8>)>>,
 }
 
 impl RaftNode {
@@ -259,12 +264,15 @@ impl RaftNode {
         let raw_node = RawNode::new(&config, raft_storage, &logger)?;
 
         let state_machine = Arc::new(StateMachine::new(storage));
+        let (proposal_tx, proposal_rx) = tokio::sync::mpsc::unbounded_channel();
 
         Ok(Self {
             raw_node: RwLock::new(raw_node),
             state_machine,
             pending_proposals: RwLock::new(HashMap::new()),
             proposal_index: RwLock::new(0),
+            proposal_tx,
+            proposal_rx: tokio::sync::Mutex::new(proposal_rx),
         })
     }
 
@@ -290,10 +298,14 @@ impl RaftNode {
             },
         );
 
-        // Propose to Raft (pass proposal_id as context for tracking)
+        // Hand it to the event loop (proposal_id as context for tracking).
+        if self
+            .proposal_tx
+            .send((proposal_id.to_le_bytes().to_vec(), data))
+            .is_err()
         {
-            let mut node = self.raw_node.write();
-            node.propose(proposal_id.to_le_bytes().to_vec(), data)?;
+            self.pending_proposals.write().remove(&proposal_id);
+            return Err(LocciKVError::Server("Raft event loop stopped".into()));
         }
 
         // Wait for proposal to be committed (with timeout)
@@ -333,6 +345,39 @@ impl RaftNode {
     }
 
     /// Tick the Raft node (call periodically)
+    /// Waits for queued proposals and returns them all (up to 1024), so one
+    /// Ready can carry a batch. Cancel-safe: nothing is taken until recv
+    /// completes, and the drain after it does not await.
+    pub async fn next_proposals(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let mut rx = self.proposal_rx.lock().await;
+        let mut batch = Vec::new();
+        if let Some(first) = rx.recv().await {
+            batch.push(first);
+            while batch.len() < 1024 {
+                match rx.try_recv() {
+                    Ok(p) => batch.push(p),
+                    Err(_) => break,
+                }
+            }
+        }
+        batch
+    }
+
+    /// Propose a batch from the event loop. A proposal raft rejects (for
+    /// example on a node that is not the leader) fails its caller at once
+    /// instead of waiting out the timeout.
+    pub fn propose_batch(&self, batch: Vec<(Vec<u8>, Vec<u8>)>) {
+        let mut node = self.raw_node.write();
+        for (context, data) in batch {
+            if let Err(e) = node.propose(context.clone(), data) {
+                let id = u64::from_le_bytes(context[..8].try_into().unwrap_or([0; 8]));
+                if let Some(pending) = self.pending_proposals.write().remove(&id) {
+                    let _ = pending.response_tx.send(Err(e.into()));
+                }
+            }
+        }
+    }
+
     pub fn tick(&self) {
         let mut node = self.raw_node.write();
         node.tick();
@@ -547,26 +592,40 @@ impl RaftNode {
         let total_messages = [messages, persisted_messages, light_messages].concat();
         let committed_entries = [ready_committed, light_committed].concat();
 
-        // Apply committed entries
+        // Apply all committed entries in one storage write, then answer their
+        // callers (all succeed or fail together, as the write is atomic).
+        let mut proposals = Vec::new();
+        let mut proposal_ids = Vec::new();
         for entry in committed_entries {
             if entry.data.is_empty() {
                 // Skip empty/config entries
                 continue;
             }
-
             if let Ok(proposal) = bincode::deserialize::<Proposal>(&entry.data) {
-                let result = self.state_machine.apply(proposal).await;
-
-                // Extract proposal_id from context to notify pending proposal
+                proposals.push(proposal);
                 if entry.context.len() >= 8 {
-                    let proposal_id =
-                        u64::from_le_bytes(entry.context[..8].try_into().unwrap_or([0; 8]));
-                    if let Some(pending) = self.pending_proposals.write().remove(&proposal_id) {
-                        let _ = pending.response_tx.send(result);
-                    }
+                    proposal_ids.push(u64::from_le_bytes(
+                        entry.context[..8].try_into().unwrap_or([0; 8]),
+                    ));
                 }
             }
         }
+        if !proposals.is_empty() {
+            let result = self.state_machine.apply_batch(proposals).await;
+            let mut pending = self.pending_proposals.write();
+            for id in proposal_ids {
+                if let Some(p) = pending.remove(&id) {
+                    let _ = p.response_tx.send(match &result {
+                        Ok(()) => Ok(()),
+                        Err(e) => Err(LocciKVError::Server(e.to_string())),
+                    });
+                }
+            }
+        }
+
+        // Tell raft the committed entries are applied (raft-rs requires this
+        // after each advance; without it the applied index never moved).
+        self.raw_node.write().advance_apply();
 
         Ok(total_messages)
     }

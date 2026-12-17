@@ -15,6 +15,9 @@ pub trait Storage: Send + Sync {
     /// Delete a key
     async fn delete(&self, key: &[u8]) -> Result<()>;
 
+    /// Apply several writes atomically and in order, in one storage write.
+    async fn write_batch(&self, ops: Vec<BatchOp>) -> Result<()>;
+
     /// Check if a key exists
     async fn exists(&self, key: &[u8]) -> Result<bool>;
 
@@ -23,6 +26,13 @@ pub trait Storage: Send + Sync {
 
     /// Get storage statistics
     async fn stats(&self) -> Result<StorageStats>;
+}
+
+/// One write in a [`Storage::write_batch`].
+#[derive(Debug, Clone)]
+pub enum BatchOp {
+    Put(Vec<u8>, Vec<u8>),
+    Delete(Vec<u8>),
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -9,6 +9,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-17
+
+Raft mode is much faster and no longer crashes under concurrent writes.
+On a local 3-node cluster with 100 connections, writes went from 496/s
+(p99 295 ms) to 4,805/s (p99 69 ms), a single write from about 180 ms to
+under 1 ms, and reads from 55k/s to 213k/s. Single-node mode (Raft off)
+gains the logging fix only.
+
+### Fixed
+
+- A node's Raft loop could panic under concurrent writes ("the last one of
+  unstable.slice has different index"). HTTP handlers proposed straight into
+  the Raft node while the loop was between `ready()` and `advance()`, which
+  raft-rs forbids. Proposals now go through a channel that only the event
+  loop drains, so nothing else touches the Raft node.
+- The applied index now advances (`advance_apply()` after applying committed
+  entries, as raft-rs requires).
+- Logging honours `logging.level` from the config; `--log-level` or
+  `LOCCI_KV_LOG_LEVEL` override it and `RUST_LOG` still wins. Per-request
+  and per-message logs moved to debug: a 30-second write test had written
+  1.85 GB of log per node.
+
+### Changed
+
+- The Raft loop handles Ready as soon as a proposal or message arrives
+  instead of waiting for the next 100 ms tick. The tick now only drives
+  election and heartbeat timers, whose timing is unchanged.
+- Queued proposals and incoming Raft messages are taken in batches, and
+  each Ready's log entries and committed entries are written to RocksDB in
+  one atomic `WriteBatch` (new `Storage::write_batch`).
+- Raft connections set `TCP_NODELAY`.
+- The Docker workflow builds once per ref: a new push to a pull request
+  cancels that PR's older image build, while master and tag builds queue
+  rather than being cancelled mid-push.
+
 ## [0.1.1] - 2026-12-17
 
 ### Fixed
