@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ones (about 40 MiB at most) and dumps statistics hourly. Existing oversized
   `LOG.old.*` files are only removed after 3 newer rolls; delete them by hand
   after upgrading.
+- CI and release builds on GitHub's runners compile again: their newer GCC
+  no longer pulls in `<cstdint>`, which the bundled RocksDB 8.10 needs, so
+  the workflows pass `CXXFLAGS=-include cstdint`. The Docker image was not
+  affected (it builds on `rust:1.88-slim`).
 
 ## [0.1.0] - 2026-08-27
 
