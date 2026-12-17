@@ -82,3 +82,54 @@ Leader-follower replication for data availability and durability. No longer
 blocked — prefix listing has shipped.
 
 **Note:** Once Raft is live, all writes serialize through leader.
+
+Raft mode forms a cluster, replicates writes and deletes through the leader,
+serves reads from any node, and reloads its log on restart. 0.1.2 made it
+fast and fixed a crash under concurrent writes, but these gaps remain before
+it can run in production. The first four block that; the rest are nice to have.
+
+### Automated cluster test (blocking)
+
+No test starts a Raft cluster; `benches/bench-raft-cluster.sh` is the only
+check. The 0.1.2 crash (a write racing the event loop between `ready()` and
+`advance()`) was only found by benchmarking. Add an integration test that
+starts 3 nodes, writes concurrently, kills the leader mid-write, and checks
+every node converges on the same data.
+
+### Log compaction with real snapshots (blocking)
+
+The Raft log is never compacted: every write is stored once as
+`__raft_log_<index>` and once as the value, so the log grows forever on disk,
+and every entry is cached in memory and reloaded on start. `snapshot()`
+returns an empty snapshot, which is harmless only because nothing is ever
+compacted. Compact after N applied entries and build snapshots from a RocksDB
+checkpoint, so a lagging or new node can catch up.
+
+### Linearizable reads (blocking)
+
+`GET /kv/{key}` reads the local store, so a follower or a deposed leader can
+return stale data. Use raft-rs ReadIndex (or serve reads only on the leader
+with a lease) for reads that must see the latest write.
+
+### Separate Raft metadata from user keys (blocking)
+
+The log, hard state and conf state live in the user keyspace, so `GET /keys`
+lists `__raft_log_*` and a client could overwrite them. Move them to their
+own RocksDB column family.
+
+### Proposal IDs are per node
+
+Waiting writes are matched to committed entries by a counter local to each
+node. After a leader change, a new leader's entry can carry an ID that
+matches an older waiting write on another node, which would then get the
+wrong answer. Make IDs unique cluster-wide (node id plus counter).
+
+### Membership changes
+
+There is no ConfChange handling, so nodes cannot be added or removed while
+running; the peer list is fixed in config.
+
+### Forward writes to the leader
+
+Followers reject writes with "not leader" and the leader's id, so clients
+must retry against the leader. Forwarding would hide that.

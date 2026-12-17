@@ -1,8 +1,8 @@
 use crate::error::Result;
 use crate::raft::proposal::Proposal;
-use crate::storage::Storage;
+use crate::storage::{BatchOp, Storage};
 use std::sync::Arc;
-use tracing::{debug, info};
+use tracing::debug;
 
 /// State machine that applies committed Raft entries to storage
 pub struct StateMachine {
@@ -14,20 +14,16 @@ impl StateMachine {
         Self { storage }
     }
 
-    /// Apply a committed proposal to the state machine
-    pub async fn apply(&self, proposal: Proposal) -> Result<()> {
-        match proposal {
-            Proposal::Put { key, value } => {
-                debug!("Applying PUT: key={:?}", String::from_utf8_lossy(&key));
-                self.storage.put(&key, &value).await?;
-                info!("Applied PUT successfully");
-            }
-            Proposal::Delete { key } => {
-                debug!("Applying DELETE: key={:?}", String::from_utf8_lossy(&key));
-                self.storage.delete(&key).await?;
-                info!("Applied DELETE successfully");
-            }
-        }
-        Ok(())
+    /// Apply committed proposals in one storage write, in log order.
+    pub async fn apply_batch(&self, proposals: Vec<Proposal>) -> Result<()> {
+        let ops = proposals
+            .into_iter()
+            .map(|p| match p {
+                Proposal::Put { key, value } => BatchOp::Put(key, value),
+                Proposal::Delete { key } => BatchOp::Delete(key),
+            })
+            .collect::<Vec<_>>();
+        debug!("Applying {} committed proposals", ops.len());
+        self.storage.write_batch(ops).await
     }
 }

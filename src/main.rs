@@ -23,9 +23,10 @@ struct Cli {
     #[arg(long, env = "LOCCI_KV_DATA_DIR")]
     data_dir: Option<PathBuf>,
 
-    /// Log level (trace, debug, info, warn, error)
-    #[arg(long, env = "LOCCI_KV_LOG_LEVEL", default_value = "info")]
-    log_level: String,
+    /// Log level (trace, debug, info, warn, error); defaults to logging.level
+    /// in the config file
+    #[arg(long, env = "LOCCI_KV_LOG_LEVEL")]
+    log_level: Option<String>,
 
     /// Enable Raft consensus (default: false for Phase 1 compatibility)
     #[arg(long, env = "LOCCI_KV_ENABLE_RAFT")]
@@ -52,22 +53,26 @@ enum Commands {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
-    // Initialize tracing/logging
+    // Load configuration first: logging.level comes from it.
+    let mut config = Config::load(cli.config)?;
+
+    // Initialize tracing/logging. RUST_LOG wins, then --log-level /
+    // LOCCI_KV_LOG_LEVEL, then logging.level. tower_http follows the same level
+    // (it used to be pinned to debug, which logged every request twice).
     let log_level = cli
         .log_level
+        .as_deref()
+        .unwrap_or(&config.logging.level)
         .parse::<tracing::Level>()
         .unwrap_or(tracing::Level::INFO);
 
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| format!("locci_kv={},tower_http=debug", log_level).into()),
+                .unwrap_or_else(|_| format!("locci_kv={0},tower_http={0}", log_level).into()),
         )
         .with(tracing_subscriber::fmt::layer().with_target(false))
         .init();
-
-    // Load configuration
-    let mut config = Config::load(cli.config)?;
 
     // Merge CLI overrides
     config.merge_overrides(cli.id, cli.bind_addr, cli.data_dir);

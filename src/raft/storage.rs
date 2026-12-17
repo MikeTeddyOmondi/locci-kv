@@ -502,10 +502,14 @@ impl RaftStorageAdapter {
             entries_to_save.push((key, buf, entry.clone()));
         }
 
-        // Now do all the async storage operations WITHOUT holding the lock
-        for (key, buf, _) in &entries_to_save {
-            self.kv_storage.put(key.as_bytes(), buf).await?;
-        }
+        // One storage write for the whole ready, without holding the lock.
+        let ops = entries_to_save
+            .iter()
+            .map(|(key, buf, _)| {
+                crate::storage::BatchOp::Put(key.clone().into_bytes(), buf.clone())
+            })
+            .collect();
+        self.kv_storage.write_batch(ops).await?;
 
         // ONLY NOW acquire the lock and update the in-memory cache
         {

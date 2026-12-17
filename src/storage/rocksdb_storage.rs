@@ -1,4 +1,4 @@
-use super::{Storage, StorageStats};
+use super::{BatchOp, Storage, StorageStats};
 use crate::config::RocksDBConfig;
 use crate::error::Result;
 use async_trait::async_trait;
@@ -53,6 +53,19 @@ impl Storage for RocksDBStorage {
     async fn put(&self, key: &[u8], value: &[u8]) -> Result<()> {
         let db = self.db.write().await;
         db.put(key, value)?;
+        Ok(())
+    }
+
+    async fn write_batch(&self, ops: Vec<BatchOp>) -> Result<()> {
+        let mut batch = rocksdb::WriteBatch::default();
+        for op in ops {
+            match op {
+                BatchOp::Put(key, value) => batch.put(key, value),
+                BatchOp::Delete(key) => batch.delete(key),
+            }
+        }
+        let db = self.db.write().await;
+        db.write(batch)?;
         Ok(())
     }
 
