@@ -27,6 +27,14 @@ impl RocksDBStorage {
         // Use Snappy compression
         opts.set_compression_type(rocksdb::DBCompressionType::Snappy);
 
+        // RocksDB's info log (LOG) only rotates on restart by default, and with
+        // statistics on it gains a stats dump every 10 minutes: in production it
+        // reached 213 MiB against 18 MiB of data. Roll it at 10 MiB, keep 3 old
+        // ones (about 40 MiB at most) and dump stats hourly.
+        opts.set_max_log_file_size(10 * 1024 * 1024);
+        opts.set_keep_log_file_num(3);
+        opts.set_stats_dump_period_sec(3600);
+
         let db = DB::open(&opts, path)?;
 
         Ok(Self {

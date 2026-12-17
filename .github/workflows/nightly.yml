@@ -24,6 +24,9 @@ concurrency:
 env:
   REGISTRY: docker.io
   IMAGE_NAME: locci/kv
+  # GCC 13+ on the runners no longer includes <cstdint> transitively, and the
+  # RocksDB 8.10 bundled by librocksdb-sys 0.16 relies on it.
+  CXXFLAGS: -include cstdint
 
 jobs:
   docker:
