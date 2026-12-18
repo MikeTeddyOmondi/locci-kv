@@ -6,6 +6,10 @@ Deferred / future work. Completed items graduate to [README.md](./README.md).
 
 ## Operations
 
+### CI images from prebuilt binaries
+- [x] `docker.yml` and `nightly.yml` copy binaries cross-built with `cargo zigbuild` (`linux-binaries.yml`) into `docker/Dockerfile.release`, instead of compiling under QEMU for 1.5 to 2.5 hours.
+- [ ] `release.yml` and the nightly binaries still link on Ubuntu 24.04 (glibc 2.39) and cross-compile arm64 with gcc; build them with zigbuild too if the archives must run on older distributions.
+
 ### Export endpoint
 
 There is no way to dump the whole store in one call. Backups read `GET /keys`

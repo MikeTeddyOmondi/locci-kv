@@ -13,9 +13,9 @@ on:
       - master
   workflow_dispatch:
 
-# One build per ref. A new push to a pull request cancels its older build (each
-# multi-arch build takes about an hour); master and tag builds publish images,
-# so they queue instead of being cut off mid-push.
+# One build per ref. A new push to a pull request cancels its older build;
+# master and tag builds publish images, so they queue instead of being cut off
+# mid-push.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -29,8 +29,12 @@ env:
   IMAGE_NAME: locci/kv
 
 jobs:
+  binaries:
+    uses: ./.github/workflows/linux-binaries.yml
+
   build-and-push:
     name: Build and Push Docker Image
+    needs: binaries
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -40,9 +44,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: locci-kv-linux-*
+          path: dist
 
+      # No QEMU: the image only copies the binaries in, so nothing runs as arm64.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -76,14 +83,12 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v5
         with:
-          context: .
-          file: ./docker/Dockerfile
+          context: dist
+          file: ./docker/Dockerfile.release
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Update Docker Hub description
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
