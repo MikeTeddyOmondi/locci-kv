@@ -29,7 +29,9 @@ env:
   CXXFLAGS: -include cstdint
 
 jobs:
-  binaries:
+  # Not "binaries": that is the nightly archives job further down, and GitHub
+  # rejects a workflow with two jobs of one name.
+  image-binaries:
     if: github.repository_owner == 'MikeTeddyOmondi'
     uses: ./.github/workflows/linux-binaries.yml
     with:
@@ -37,7 +39,7 @@ jobs:
 
   docker:
     name: docker locci/kv:nightly
-    needs: binaries
+    needs: image-binaries
     runs-on: ubuntu-latest
     # A scheduled run on a fork would push to the upstream registry.
     if: github.repository_owner == 'MikeTeddyOmondi'

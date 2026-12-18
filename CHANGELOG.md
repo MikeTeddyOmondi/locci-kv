@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - CI images (`docker.yml`, `nightly.yml`) are made from prebuilt binaries, as locci-payments does: `linux-binaries.yml` cross-builds amd64 and arm64 with `cargo zigbuild` against glibc 2.36, so the binaries fit the Debian 12 distroless runtime, and `docker/Dockerfile.release` only copies them in. No QEMU: a run that took 1.5 to 2.5 hours should take minutes. `docker/Dockerfile` still builds from source, for local use.
+- `nightly.yml`: the image binaries job is `image-binaries`, not a second `binaries` (the archives job already has that name); GitHub rejected the file with two.
 
 ## [0.1.2] - 2026-12-17
 
