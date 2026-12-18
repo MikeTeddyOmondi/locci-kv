@@ -29,8 +29,15 @@ env:
   CXXFLAGS: -include cstdint
 
 jobs:
+  binaries:
+    if: github.repository_owner == 'MikeTeddyOmondi'
+    uses: ./.github/workflows/linux-binaries.yml
+    with:
+      ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
+
   docker:
     name: docker locci/kv:nightly
+    needs: binaries
     runs-on: ubuntu-latest
     # A scheduled run on a fork would push to the upstream registry.
     if: github.repository_owner == 'MikeTeddyOmondi'
@@ -41,8 +48,12 @@ jobs:
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: locci-kv-linux-*
+          path: dist
 
+      # No QEMU: the image only copies the binaries in, so nothing runs as arm64.
       - uses: docker/setup-buildx-action@v3
 
       - name: Login to Docker Hub
@@ -64,16 +75,14 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v5
         with:
-          context: .
-          file: ./docker/Dockerfile
+          context: dist
+          file: ./docker/Dockerfile.release
           # arm64 as well as amd64: development happens on Apple silicon while
           # test clusters and mini PCs are usually amd64.
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Summary
         run: |

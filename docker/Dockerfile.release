@@ -1,0 +1,11 @@
+# The image CI publishes: the binaries from linux-binaries.yml, copied in, nothing
+# compiled. The build context is the downloaded artifacts, one folder per arch.
+# docker/Dockerfile still builds from source, for local use.
+FROM gcr.io/distroless/cc-debian12:latest
+ARG TARGETARCH
+WORKDIR /app
+# Artifacts lose the executable bit on upload.
+COPY --chmod=0755 locci-kv-linux-${TARGETARCH}/locci-kv ./locci-kv
+EXPOSE 8080 9001
+ENTRYPOINT ["./locci-kv"]
+CMD ["start"]
